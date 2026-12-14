@@ -11,24 +11,36 @@ permissions:
 jobs:
   daily-poster:
     runs-on: windows-latest
+
     steps:
       - name: 取出仓库文件
         uses: actions/checkout@v4
+
       - name: 准备 Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - name: 安装依赖
         run: pip install numpy pillow requests
-      - name: 安装海报字体
+
+      - name: 安装海报字体（先授权再复制）
         shell: pwsh
         run: |
-          Copy-Item fonts\ariblk.ttf  C:\Windows\Fonts\ariblk.ttf  -Force
-          Copy-Item fonts\simkai.ttf  C:\Windows\Fonts\simkai.ttf  -Force
-          Copy-Item fonts\msyhbd.ttc  C:\Windows\Fonts\msyhbd.ttc  -Force
-      - name: 生成4张海报
+          $fontDir = Join-Path $env:WINDIR 'Fonts'
+          takeown /F $fontDir /R /D Y
+          icacls $fontDir /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /Q
+          foreach ($f in @('ariblk.ttf', 'simkai.ttf', 'msyhbd.ttc')) {
+            $dest = Join-Path $fontDir $f
+            Copy-Item (Join-Path 'fonts' $f) $dest -Force
+            if (-not (Test-Path $dest)) { throw "字体未就位: $f" }
+          }
+          Write-Output '字体已就位'
+
+      - name: 运行原脚本生成次日4张海报
         run: python generate_v4.py
-      - name: 保存图片和期数
+
+      - name: 把图片和期数状态存回仓库
         shell: pwsh
         run: |
           git config user.name "github-actions[bot]"
@@ -38,8 +50,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             git commit -m "海报 $(Get-Date -Format yyyy-MM-dd)"
             git push
+          } else {
+            Write-Output "没有新内容需要保存"
           }
-      - name: 推送微信
+
+      - name: 推送到微信
         shell: pwsh
         env:
           SENDKEY: ${{ secrets.SENDKEY }}
