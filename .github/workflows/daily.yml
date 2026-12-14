@@ -1,4 +1,4 @@
-name: 每日海报生成并推送微信
+name: 每日海报生成并发邮件
 
 on:
   schedule:
@@ -83,8 +83,10 @@ jobs:
             Write-Output "没有新内容需要保存"
           }
 
-      - name: 推送到微信
+      - name: 发邮件（4 张海报作为附件）
         shell: pwsh
         env:
-          SENDKEY: ${{ secrets.SENDKEY }}
-        run: python poster_push.py
+          MAIL_USER: ${{ secrets.MAIL_USER }}
+          MAIL_PASS: ${{ secrets.MAIL_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python poster_email.py
