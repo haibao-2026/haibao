@@ -83,10 +83,118 @@ jobs:
             Write-Output "没有新内容需要保存"
           }
 
+      - name: 生成发邮件脚本（不改原脚本）
+        shell: pwsh
+        run: |
+          @'
+          # -*- coding: utf-8 -*-
+          import datetime as dt
+          import json
+          import os
+          import smtplib
+          import sys
+          from email.header import Header
+          from email.mime.application import MIMEApplication
+          from email.mime.multipart import MIMEMultipart
+          from email.mime.text import MIMEText
+          from email.utils import formataddr
+          from pathlib import Path
+
+          BASE = Path(__file__).resolve().parent
+          MAIL_USER = os.environ.get("MAIL_USER", "")
+          MAIL_PASS = os.environ.get("MAIL_PASS", "")
+          MAIL_TO = os.environ.get("MAIL_TO", MAIL_USER)
+
+          SMTP_MAP = {
+              "qq.com": ("smtp.qq.com", 465),
+              "foxmail.com": ("smtp.qq.com", 465),
+              "163.com": ("smtp.163.com", 465),
+              "126.com": ("smtp.126.com", 465),
+              "yeah.net": ("smtp.yeah.net", 465),
+              "outlook.com": ("smtp-outlook.office365.com", 587),
+              "hotmail.com": ("smtp-outlook.office365.com", 587),
+              "gmail.com": ("smtp.gmail.com", 587),
+          }
+
+
+          def log(msg):
+              print("[%s] %s" % (dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg), flush=True)
+
+
+          def smtp_server(addr):
+              domain = addr.split("@")[-1].lower()
+              if domain in SMTP_MAP:
+                  return SMTP_MAP[domain]
+              return ("smtp." + domain, 465)
+
+
+          def main():
+              if not MAIL_USER or not MAIL_PASS:
+                  raise RuntimeError("缺少邮箱配置：请在仓库 Secrets 里添加 MAIL_USER 和 MAIL_PASS")
+              if not MAIL_TO:
+                  raise RuntimeError("缺少收件邮箱 MAIL_TO")
+
+              state_file = BASE / "state_v4.json"
+              with open(state_file, encoding="utf-8") as f:
+                  st = json.load(f)
+              date_str = st.get("last_date")
+              serial = int(st.get("serial", 0))
+              if not date_str:
+                  raise RuntimeError("state_v4.json 里没有 last_date")
+
+              target = dt.date.fromisoformat(date_str)
+              days = (dt.date(target.year, 12, 31) - target).days
+
+              files = sorted((BASE / "output_v4").glob("%s_*.jpg" % date_str))
+              if len(files) != 4:
+                  raise RuntimeError("期望 4 张海报，实际 %d 张：%s" % (len(files), files))
+
+              host, port = smtp_server(MAIL_USER)
+              msg = MIMEMultipart()
+              msg["From"] = formataddr((str(Header("\u6bcf\u65e5\u6d77\u62a5", "utf-8")), MAIL_USER))
+              msg["To"] = MAIL_TO
+              msg["Subject"] = Header("\u6bcf\u65e5\u6d77\u62a5 %s\uff08\u5012\u8ba1\u65f6 %d \u5929 \u00b7 \u7b2c %d \u8bb2\uff09" % (date_str, days, serial), "utf-8")
+
+              body = [
+                  "%s \u6b21\u65e5\u6d77\u62a5\u5df2\u751f\u6210" % date_str,
+                  "\u5012\u8ba1\u65f6\uff1a%d \u5929" % days,
+                  "\u6bcf\u65e5\u4e66\u7c4d\u5206\u4eab\u7b2c %d \u8bb2" % serial,
+                  "",
+                  "4 \u5f20\u6d77\u62a5\u89c1\u9644\u4ef6\uff0c\u624b\u673a\u76f4\u63a5\u70b9\u5f00\u5373\u53ef\u67e5\u770b\u3002",
+              ]
+              msg.attach(MIMEText("\n".join(body), "plain", "utf-8"))
+
+              for p in files:
+                  with open(p, "rb") as f:
+                      part = MIMEApplication(f.read(), _subtype="jpeg")
+                  part.add_header("Content-Disposition", "attachment", filename=("utf-8", "", p.name))
+                  msg.attach(part)
+
+              log("\u8fde\u63a5\u90ae\u7bb1\u670d\u52a1\u5668 %s:%d" % (host, port))
+              if port == 587:
+                  server = smtplib.SMTP(host, port, timeout=30)
+                  server.starttls()
+              else:
+                  server = smtplib.SMTP_SSL(host, port, timeout=30)
+              with server:
+                  server.login(MAIL_USER, MAIL_PASS)
+                  server.sendmail(MAIL_USER, [MAIL_TO], msg.as_string())
+
+              log("\u5b8c\u6210\uff1a4 \u5f20\u6d77\u62a5\u5df2\u4f5c\u4e3a\u9644\u4ef6\u53d1\u5230 %s" % MAIL_TO)
+
+
+          if __name__ == "__&#8203;main__":
+              try:
+                  main()
+              except Exception as e:
+                  log("\u5931\u8d25\uff1a%s" % e)
+                  sys.exit(1)
+          '@ | Set-Content -Path _mail.py -Encoding UTF8
+
       - name: 发邮件（4 张海报作为附件）
         shell: pwsh
         env:
           MAIL_USER: ${{ secrets.MAIL_USER }}
           MAIL_PASS: ${{ secrets.MAIL_PASS }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
-        run: python poster_email.py
+        run: python _mail.py
