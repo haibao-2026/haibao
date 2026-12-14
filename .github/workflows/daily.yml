@@ -24,21 +24,47 @@ jobs:
       - name: 安装依赖
         run: pip install numpy pillow requests
 
-      - name: 安装海报字体（先授权再复制）
+      - name: 生成字体映射启动器（不改原脚本）
         shell: pwsh
         run: |
-          $fontDir = Join-Path $env:WINDIR 'Fonts'
-          takeown /F $fontDir /R /D Y
-          icacls $fontDir /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /Q
-          foreach ($f in @('ariblk.ttf', 'simkai.ttf', 'msyhbd.ttc')) {
-            $dest = Join-Path $fontDir $f
-            Copy-Item (Join-Path 'fonts' $f) $dest -Force
-            if (-not (Test-Path $dest)) { throw "字体未就位: $f" }
-          }
-          Write-Output '字体已就位'
+          @'
+          # -*- coding: utf-8 -*-
+          import os
+          import runpy
+          from pathlib import Path
 
-      - name: 运行原脚本生成次日4张海报
-        run: python generate_v4.py
+          from PIL import ImageFont
+
+          BASE = Path(__file__).resolve().parent
+          LOCAL_FONTS = BASE / "fonts"
+          SYSTEM_FONTS = os.path.normcase(os.path.abspath(r"C:\Windows\Fonts"))
+          _ORIGINAL_TRUETYPE = ImageFont.truetype
+
+
+          def _truetype(font, *args, **kwargs):
+              if isinstance(font, (str, os.PathLike)):
+                  path = os.path.abspath(os.fspath(font))
+                  if os.path.normcase(os.path.dirname(path)) == SYSTEM_FONTS:
+                      local = LOCAL_FONTS / os.path.basename(path)
+                      if local.exists():
+                          font = str(local)
+              return _ORIGINAL_TRUETYPE(font, *args, **kwargs)
+
+
+          ImageFont.truetype = _truetype
+          runpy.run_path(str(BASE / "generate_v4.py"), run_name="__main__")
+          '@ | Set-Content -Path run_generate.py -Encoding UTF8
+
+      - name: 校验仓库自带字体
+        shell: pwsh
+        run: |
+          foreach ($f in @('ariblk.ttf', 'simkai.ttf', 'msyhbd.ttc')) {
+            if (-not (Test-Path (Join-Path 'fonts' $f))) { throw "缺少字体: $f" }
+          }
+          Write-Output '字体文件齐全'
+
+      - name: 运行原脚本生成次日4张海报（使用仓库字体）
+        run: python run_generate.py
 
       - name: 把图片和期数状态存回仓库
         shell: pwsh
